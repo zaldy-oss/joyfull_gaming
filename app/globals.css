@@ -1,26 +1,63 @@
+/* Panggil mesin utama Tailwind v4 */
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/* Paksa Tailwind untuk membaca file konfigurasi warna & animasi yang kita buat */
+@config "../tailwind.config.js";
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+/* Pastikan area kosong di bawah layar HP tidak tertutup navigasi */
+@layer utilities {
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom);
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* Hilangkan efek highlight tap dan garis outline berkedip saat diklik di seluruh elemen */
+*, *::before, *::after {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Hilangkan garis kotak focus/outline bawaan browser saat diklik menggunakan mouse / tap */
+*:focus:not(:focus-visible) {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Hilangkan garis kursor teks berkedip (caret |) pada elemen non-input (mengatasi Caret Browsing) */
+*:not(input):not(textarea):not([contenteditable="true"]) {
+  caret-color: transparent !important;
+}
+
+/* Pastikan input dan textarea tetap normal memiliki kursor ketik */
+input, textarea, [contenteditable="true"] {
+  caret-color: auto !important;
+}
+
+/* Cegah blok seleksi teks yang tidak disengaja saat mengklik cepat di area kasir & tombol */
+button, [role="button"], a, nav, header {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Glass Panel Solid & Kontras Tinggi */
+.glass-panel {
+  background-color: #ffffff;
+  border-color: #e2e8f0;
+}
+
+.dark .glass-panel {
+  background-color: #131d38;
+  border-color: #1e293b;
+}
+
+@supports (backdrop-filter: blur(12px)) {
+  .glass-panel {
+    background-color: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  .dark .glass-panel {
+    background-color: rgba(19, 29, 56, 0.92);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
 }
