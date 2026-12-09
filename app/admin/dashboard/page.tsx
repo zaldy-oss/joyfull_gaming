@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { Unit, ActiveRental } from '@/types';
 import { formatRupiah, calculateTimeLeft, formatMySQLDateTime, parseDate } from '@/lib/utils';
+import { sanitizeDigitsInput, sanitizePositiveInt, sanitizeText } from '@/lib/sanitize';
 
 export default function DashboardPage() {
   const [units, setUnits] = useState<Unit[]>([]);
@@ -66,17 +67,27 @@ export default function DashboardPage() {
     setIsModalOpen(false);
     setSelectedUnit(null);
     setCustomerName('');
+    setCustomerPhone('628');
     setDuration(1);
   };
 
   const handleSewa = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedUnit) return;
+
+    const cleanName = sanitizeText(customerName, { maxLength: 100, fallback: 'Penyewa' });
+    const cleanPhone = sanitizeDigitsInput(customerPhone, 20);
+    const cleanDuration = sanitizePositiveInt(duration, { min: 1, max: 72 });
+    if (!cleanDuration) {
+      alert('Durasi sewa harus antara 1 sampai 72 jam.');
+      return;
+    }
+
     setIsSubmitting(true);
 
     const startTime = new Date();
-    const endTime = new Date(startTime.getTime() + duration * 60 * 60 * 1000);
-    const totalPrice = duration * selectedUnit.hourly_rate;
+    const endTime = new Date(startTime.getTime() + cleanDuration * 60 * 60 * 1000);
+    const totalPrice = cleanDuration * selectedUnit.hourly_rate;
 
     try {
       const res = await fetch('/api/rentals', {
@@ -84,8 +95,8 @@ export default function DashboardPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           unit_id: selectedUnit.id,
-          customer_name: customerName || 'Penyewa',
-          customer_phone: customerPhone,
+          customer_name: cleanName,
+          customer_phone: cleanPhone,
           start_time: formatMySQLDateTime(startTime),
           end_time: formatMySQLDateTime(endTime),
           total_price: totalPrice,
@@ -128,8 +139,8 @@ export default function DashboardPage() {
   const handleTambahJam = async (rental: ActiveRental, unitRate: number) => {
     const jamTambahanStr = window.prompt('Berapa jam ingin ditambah?', '1');
     if (!jamTambahanStr) return;
-    const jamTambahan = parseInt(jamTambahanStr);
-    if (isNaN(jamTambahan) || jamTambahan <= 0) return alert('Input tidak valid');
+    const jamTambahan = sanitizePositiveInt(jamTambahanStr, { min: 1, max: 72 });
+    if (jamTambahan === null) return alert('Input tidak valid (minimal 1 jam, maksimal 72 jam)');
 
     try {
       const currentEndTime = parseDate(rental.end_time);
@@ -374,6 +385,7 @@ export default function DashboardPage() {
                 </label>
                 <input
                   required
+                  maxLength={100}
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:ring-2 focus:ring-primary focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition-colors"
@@ -388,11 +400,13 @@ export default function DashboardPage() {
                 </label>
                 <input
                   required
+                  maxLength={20}
+                  inputMode="numeric"
                   value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  onChange={(e) => setCustomerPhone(sanitizeDigitsInput(e.target.value, 20))}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:ring-2 focus:ring-primary focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition-colors"
                   placeholder="628..."
-                  type="number"
+                  type="tel"
                 />
               </div>
 

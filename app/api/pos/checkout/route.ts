@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import { sanitizeEnum, sanitizeId, sanitizePositiveInt, sanitizeText } from '@/lib/sanitize';
 import { RowDataPacket, ResultSetHeader } from 'mysql2';
+
+const PAYMENT_METHODS = ['cash', 'qris'] as const;
 
 // GET /api/pos/checkout - Ambil riwayat transaksi POS terbaru
 export async function GET() {
@@ -25,38 +28,54 @@ export async function POST(request: Request) {
   const connection = await pool.getConnection();
   try {
     const body = await request.json();
-    const { customer_name = 'Pelanggan PS', payment_method = 'cash', amount_paid = 0, items = [] } = body;
+    const customerName = sanitizeText(body?.customer_name, { maxLength: 100, fallback: 'Pelanggan PS' });
+    const paymentMethod = sanitizeEnum(body?.payment_method, PAYMENT_METHODS);
+    const rawItems = body?.items;
 
-    if (!Array.isArray(items) || items.length === 0) {
-      return NextResponse.json({ success: false, error: 'Keranjang belanja tidak boleh kosong' }, { status: 400 });
+    if (!paymentMethod) {
+      return NextResponse.json({ success: false, error: 'Metode pembayaran tidak valid' }, { status: 400 });
+    }
+
+    if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > 100) {
+      return NextResponse.json({ success: false, error: 'Keranjang belanja tidak valid atau kosong' }, { status: 400 });
+    }
+
+    // Validasi & gabungkan item duplikat agar pengecekan stok selalu akurat
+    const requestedQtyMap = new Map<number, number>();
+    for (const rawItem of rawItems) {
+      const prodId = sanitizeId(rawItem?.product_id);
+      const qty = sanitizePositiveInt(rawItem?.quantity, { min: 1, max: 9999 });
+      if (!prodId || qty === null) {
+        return NextResponse.json({ success: false, error: 'Item produk atau jumlah tidak valid' }, { status: 400 });
+      }
+      requestedQtyMap.set(prodId, (requestedQtyMap.get(prodId) || 0) + qty);
     }
 
     // Mulai Database Transaction agar konsistensi stok terjamin
     await connection.beginTransaction();
 
     // 1. Validasi produk & stok
-    const productIds = items.map((i: any) => i.product_id);
+    const productIds = Array.from(requestedQtyMap.keys());
     const [products] = await connection.query<RowDataPacket[]>(
-      `SELECT id, name, price, stock FROM products WHERE id IN (?)`,
+      `SELECT id, name, price, stock FROM products WHERE id IN (?) FOR UPDATE`,
       [productIds]
     );
 
     const productMap = new Map<number, { name: string; price: number; stock: number }>();
     products.forEach((p: any) => {
-      productMap.set(p.id, { name: p.name, price: Number(p.price), stock: Number(p.stock) });
+      productMap.set(Number(p.id), { name: p.name, price: Number(p.price), stock: Number(p.stock) });
     });
 
     let calculatedTotalPrice = 0;
     const validatedItems: { product_id: number; product_name: string; quantity: number; price: number; subtotal: number }[] = [];
 
-    for (const item of items) {
-      const prod = productMap.get(item.product_id);
+    for (const [prodId, qty] of requestedQtyMap.entries()) {
+      const prod = productMap.get(prodId);
       if (!prod) {
         await connection.rollback();
-        return NextResponse.json({ success: false, error: `Produk ID #${item.product_id} tidak ditemukan` }, { status: 400 });
+        return NextResponse.json({ success: false, error: `Produk ID #${prodId} tidak ditemukan` }, { status: 400 });
       }
 
-      const qty = Math.max(1, Number(item.quantity) || 1);
       if (prod.stock < qty) {
         await connection.rollback();
         return NextResponse.json({
@@ -69,7 +88,7 @@ export async function POST(request: Request) {
       calculatedTotalPrice += subtotal;
 
       validatedItems.push({
-        product_id: item.product_id,
+        product_id: prodId,
         product_name: prod.name,
         quantity: qty,
         price: prod.price,
@@ -78,10 +97,19 @@ export async function POST(request: Request) {
     }
 
     // Hitung kembalian jika pembayaran tunai
-    const paid = Number(amount_paid) || calculatedTotalPrice;
+    const rawPaid = paymentMethod === 'qris'
+      ? calculatedTotalPrice
+      : sanitizePositiveInt(body?.amount_paid ?? 0, { min: 0 });
+
+    if (rawPaid === null) {
+      await connection.rollback();
+      return NextResponse.json({ success: false, error: 'Nominal uang yang dibayarkan tidak valid' }, { status: 400 });
+    }
+
+    const paid = rawPaid;
     const change = Math.max(0, paid - calculatedTotalPrice);
 
-    if (payment_method === 'cash' && paid < calculatedTotalPrice) {
+    if (paymentMethod === 'cash' && paid < calculatedTotalPrice) {
       await connection.rollback();
       return NextResponse.json({
         success: false,
@@ -100,9 +128,9 @@ export async function POST(request: Request) {
        VALUES (?, ?, ?, ?, ?, ?)`,
       [
         invoiceNo,
-        customer_name.trim() || 'Pelanggan PS',
+        customerName,
         calculatedTotalPrice,
-        payment_method,
+        paymentMethod,
         paid,
         change
       ]
@@ -132,9 +160,9 @@ export async function POST(request: Request) {
       data: {
         sale_id: saleId,
         invoice_no: invoiceNo,
-        customer_name: customer_name.trim() || 'Pelanggan PS',
+        customer_name: customerName,
         total_price: calculatedTotalPrice,
-        payment_method,
+        payment_method: paymentMethod,
         amount_paid: paid,
         change_due: change,
         items: validatedItems

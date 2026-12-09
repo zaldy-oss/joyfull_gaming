@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AKBAR RENTAL PS - Sistem Kasir & Manajemen",
+  title: "JOYFULL GAMING - Sistem Kasir & Manajemen",
   description: "Sistem Manajemen Kasir Rental PS & Kantin Terpadu",
 };
 

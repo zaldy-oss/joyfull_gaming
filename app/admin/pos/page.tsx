@@ -3,6 +3,7 @@
 import { useEffect, useState, useMemo } from 'react';
 import type { Product, ProductCategory, CartItem } from '@/types';
 import { formatRupiah, formatIndoDateTime } from '@/lib/utils';
+import { sanitizeImageUrl, sanitizePositiveInt, sanitizeText } from '@/lib/sanitize';
 
 export default function PosPage() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -134,7 +135,15 @@ export default function PosPage() {
     e.preventDefault();
     if (cart.length === 0) return alert('Keranjang belanja masih kosong.');
 
-    const paidNum = paymentMethod === 'qris' ? cartTotal : typeof amountPaid === 'number' ? amountPaid : 0;
+    const cleanCustomerName = sanitizeText(customerName, { maxLength: 100, fallback: 'Pelanggan PS' });
+    const paidNum =
+      paymentMethod === 'qris'
+        ? cartTotal
+        : sanitizePositiveInt(amountPaid === '' ? 0 : amountPaid, { min: 0 });
+
+    if (paidNum === null) {
+      return alert('Nominal uang yang diterima tidak valid.');
+    }
 
     if (paymentMethod === 'cash' && paidNum < cartTotal) {
       return alert(`Uang yang diterima kurang dari total tagihan (${formatRupiah(cartTotal)})`);
@@ -146,7 +155,7 @@ export default function PosPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          customer_name: customerName || 'Pelanggan PS',
+          customer_name: cleanCustomerName,
           payment_method: paymentMethod,
           amount_paid: paidNum,
           items: cart.map((i) => ({
@@ -220,7 +229,15 @@ export default function PosPage() {
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!prodName) return;
+    const cleanName = sanitizeText(prodName, { maxLength: 100 });
+    const cleanPrice = sanitizePositiveInt(prodPrice === '' ? 0 : prodPrice, { min: 0 });
+    const cleanStock = sanitizePositiveInt(prodStock === '' ? 0 : prodStock, { min: 0 });
+    const cleanImageUrl = sanitizeImageUrl(prodImageUrl);
+
+    if (!cleanName) return alert('Nama produk tidak boleh kosong.');
+    if (cleanPrice === null || cleanStock === null) {
+      return alert('Harga dan stok produk harus berupa angka valid (>= 0).');
+    }
 
     setIsSavingProduct(true);
     try {
@@ -230,11 +247,11 @@ export default function PosPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: editingProduct?.id,
-          name: prodName,
+          name: cleanName,
           category: prodCategory,
-          price: Number(prodPrice) || 0,
-          stock: Number(prodStock) || 0,
-          image_url: prodImageUrl || null,
+          price: cleanPrice,
+          stock: cleanStock,
+          image_url: cleanImageUrl,
         }),
       });
 
@@ -368,6 +385,7 @@ export default function PosPage() {
               </span>
               <input
                 type="text"
+                maxLength={100}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Cari snack, mie, atau minuman..."
@@ -657,6 +675,7 @@ export default function PosPage() {
                 <input
                   type="text"
                   required
+                  maxLength={100}
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   placeholder="Contoh: Meja PS 02 / Budi"
@@ -809,8 +828,12 @@ export default function PosPage() {
 
                   <input
                     type="number"
+                    min={0}
                     value={amountPaid}
-                    onChange={(e) => setAmountPaid(e.target.value === '' ? '' : Number(e.target.value))}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAmountPaid(val === '' ? '' : Math.max(0, Number(val) || 0));
+                    }}
                     placeholder="Contoh: 20000"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-bold focus:ring-2 focus:ring-primary focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition-colors"
                   />
@@ -897,7 +920,7 @@ export default function PosPage() {
                 <span className="material-symbols-outlined text-2xl">check</span>
               </div>
               <h3 className="font-black text-lg text-slate-900 dark:text-white">
-                AKBAR RENTAL PS
+                JOYFULL GAMING
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">Struk Pembelian Kantin / POS</p>
               
@@ -947,7 +970,7 @@ export default function PosPage() {
               </div>
 
               <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-4">
-                Terima kasih telah berbelanja di Akbar Rental PS!
+                Terima kasih telah berbelanja di Joyfull Gaming!
               </p>
             </div>
 
@@ -1004,7 +1027,7 @@ export default function PosPage() {
                         Ganti Foto
                         <input
                           type="file"
-                          accept="image/*"
+                          accept="image/jpeg,image/png,image/webp,image/gif"
                           onChange={handleFileUpload}
                           className="hidden"
                           disabled={isUploadingImage}
@@ -1037,7 +1060,7 @@ export default function PosPage() {
                     </span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
                       onChange={handleFileUpload}
                       className="hidden"
                       disabled={isUploadingImage}
@@ -1053,6 +1076,7 @@ export default function PosPage() {
                 <input
                   type="text"
                   required
+                  maxLength={100}
                   value={prodName}
                   onChange={(e) => setProdName(e.target.value)}
                   placeholder="Contoh: Indomie Goreng + Telur"
@@ -1082,8 +1106,12 @@ export default function PosPage() {
                   <input
                     type="number"
                     required
+                    min={0}
                     value={prodPrice}
-                    onChange={(e) => setProdPrice(e.target.value === '' ? '' : Number(e.target.value))}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setProdPrice(val === '' ? '' : Math.max(0, Number(val) || 0));
+                    }}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:ring-2 focus:ring-primary focus:outline-none transition-colors"
                   />
                 </div>
@@ -1094,8 +1122,12 @@ export default function PosPage() {
                   <input
                     type="number"
                     required
+                    min={0}
                     value={prodStock}
-                    onChange={(e) => setProdStock(e.target.value === '' ? '' : Number(e.target.value))}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setProdStock(val === '' ? '' : Math.max(0, Number(val) || 0));
+                    }}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:ring-2 focus:ring-primary focus:outline-none transition-colors"
                   />
                 </div>

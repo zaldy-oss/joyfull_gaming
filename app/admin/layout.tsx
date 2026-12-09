@@ -30,7 +30,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           </div>
           <div>
             <span className="text-lg md:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-              AKBAR RENTAL
+              JOYFULL GAMING
             </span>
             <span className="hidden sm:inline-block ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary/10 text-primary dark:bg-primary/20 dark:text-inverse-primary uppercase">
               Pro PS System

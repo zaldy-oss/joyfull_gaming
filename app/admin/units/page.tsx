@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { Unit, UnitType, UnitStatus } from '@/types';
 import { formatRupiah } from '@/lib/utils';
+import { sanitizePositiveInt, sanitizeText } from '@/lib/sanitize';
 
 export default function UnitsPage() {
   const [units, setUnits] = useState<Unit[]>([]);
@@ -57,15 +58,20 @@ export default function UnitsPage() {
 
   const handleTambahUnit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanName = sanitizeText(name, { maxLength: 100 });
+    const cleanRate = sanitizePositiveInt(hourlyRate === '' ? 0 : hourlyRate, { min: 0 });
+    if (!cleanName) return alert('Nama unit tidak boleh kosong.');
+    if (cleanRate === null) return alert('Tarif per jam tidak valid.');
+
     setIsSubmitting(true);
     try {
       const res = await fetch('/api/units', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name,
+          name: cleanName,
           type,
-          hourly_rate: hourlyRate === '' ? 0 : hourlyRate,
+          hourly_rate: cleanRate,
           status: 'available',
         }),
       });
@@ -83,6 +89,11 @@ export default function UnitsPage() {
 
   const handleUpdateUnit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanName = sanitizeText(editName, { maxLength: 100 });
+    const cleanRate = sanitizePositiveInt(editHourlyRate === '' ? 0 : editHourlyRate, { min: 0 });
+    if (!cleanName) return alert('Nama unit tidak boleh kosong.');
+    if (cleanRate === null) return alert('Tarif per jam tidak valid.');
+
     setIsSubmitting(true);
     try {
       const res = await fetch('/api/units', {
@@ -90,9 +101,9 @@ export default function UnitsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: editId,
-          name: editName,
+          name: cleanName,
           type: editType,
-          hourly_rate: editHourlyRate === '' ? 0 : editHourlyRate,
+          hourly_rate: cleanRate,
           status: editStatus,
         }),
       });
@@ -107,15 +118,19 @@ export default function UnitsPage() {
     }
   };
 
-  const handleHapusUnit = async (id: number | string, unitName: string) => {
-    const confirm = window.confirm(`Yakin ingin menghapus ${unitName}?`);
+  const handleHapusUnit = async (unit: Unit) => {
+    if (unit.status === 'in_use') {
+      alert(`Unit "${unit.name}" sedang digunakan untuk sewa aktif. Selesaikan sewa di Dashboard Kasir terlebih dahulu.`);
+      return;
+    }
+    const confirm = window.confirm(`Yakin ingin menghapus ${unit.name}?`);
     if (!confirm) return;
     try {
-      const res = await fetch(`/api/units?id=${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/units?id=${unit.id}`, { method: 'DELETE' });
       const json = await res.json();
       if (!json.success) throw new Error(json.error || 'Gagal menghapus unit');
     } catch (error: any) {
-      alert(error.message || 'Gagal menghapus. Pastikan unit tidak memiliki riwayat sewa.');
+      alert(error.message || 'Gagal menghapus unit.');
     } finally {
       fetchUnits();
     }
@@ -240,9 +255,14 @@ export default function UnitsPage() {
                       <span className="material-symbols-outlined text-[18px]">edit</span>
                     </button>
                     <button
-                      onClick={() => handleHapusUnit(unit.id, unit.name)}
-                      className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900 text-rose-600 dark:text-rose-400 transition-colors shadow-xs"
-                      title="Hapus Unit"
+                      onClick={() => handleHapusUnit(unit)}
+                      disabled={unit.status === 'in_use'}
+                      className={`p-2 rounded-xl transition-colors shadow-xs ${
+                        unit.status === 'in_use'
+                          ? 'bg-slate-100 dark:bg-slate-800/60 text-slate-300 dark:text-slate-600 cursor-not-allowed'
+                          : 'bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900 text-rose-600 dark:text-rose-400'
+                      }`}
+                      title={unit.status === 'in_use' ? 'Unit sedang disewa (tidak bisa dihapus)' : 'Hapus Unit'}
                     >
                       <span className="material-symbols-outlined text-[18px]">delete</span>
                     </button>
@@ -272,6 +292,7 @@ export default function UnitsPage() {
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Nama Unit</label>
                 <input
                   required
+                  maxLength={100}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:ring-2 focus:ring-primary focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition-colors"
@@ -296,8 +317,12 @@ export default function UnitsPage() {
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Tarif per Jam (Rp)</label>
                 <input
                   required
+                  min={0}
                   value={hourlyRate}
-                  onChange={(e) => setHourlyRate(e.target.value === '' ? '' : parseInt(e.target.value))}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setHourlyRate(val === '' ? '' : Math.max(0, parseInt(val) || 0));
+                  }}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:ring-2 focus:ring-primary focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition-colors"
                   placeholder="8000"
                   type="number"
@@ -343,6 +368,7 @@ export default function UnitsPage() {
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Nama Unit</label>
                 <input
                   required
+                  maxLength={100}
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:ring-2 focus:ring-primary focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition-colors"
@@ -367,8 +393,12 @@ export default function UnitsPage() {
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Tarif / Jam</label>
                   <input
                     required
+                    min={0}
                     value={editHourlyRate}
-                    onChange={(e) => setEditHourlyRate(e.target.value === '' ? '' : parseInt(e.target.value))}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditHourlyRate(val === '' ? '' : Math.max(0, parseInt(val) || 0));
+                    }}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:ring-2 focus:ring-primary focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition-colors"
                     type="number"
                   />

@@ -1,5 +1,5 @@
 -- ========================================================
--- Database Schema: joyfull_gaming (AKBAR RENTAL PS)
+-- Database Schema: joyfull_gaming (JOYFULL GAMING)
 -- ========================================================
 
 CREATE DATABASE IF NOT EXISTS `joyfull_gaming`
@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS `units` (
 -- 2. Tabel Rentals (Transaksi Sewa Unit)
 CREATE TABLE IF NOT EXISTS `rentals` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
-  `unit_id` INT NOT NULL,
+  `unit_id` INT NULL,
   `customer_name` VARCHAR(100) NOT NULL,
   `customer_phone` VARCHAR(30) NULL,
   `start_time` DATETIME NOT NULL,
@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS `rentals` (
   INDEX `idx_rentals_status` (`status`),
   INDEX `idx_rentals_unit_id` (`unit_id`),
   INDEX `idx_rentals_end_time` (`end_time`),
-  CONSTRAINT `fk_rentals_unit` FOREIGN KEY (`unit_id`) REFERENCES `units` (`id`) ON DELETE CASCADE
+  CONSTRAINT `fk_rentals_unit` FOREIGN KEY (`unit_id`) REFERENCES `units` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 3. Tabel Expenses (Pencatatan Biaya Operasional / Pengeluaran)

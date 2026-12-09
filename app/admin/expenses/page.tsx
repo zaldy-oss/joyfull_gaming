@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { Expense } from '@/types';
 import { formatRupiah, formatIndoDateTime } from '@/lib/utils';
+import { sanitizePositiveInt, sanitizeText } from '@/lib/sanitize';
 
 export default function ExpensesPage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
@@ -39,16 +40,20 @@ export default function ExpensesPage() {
 
   const handleTambahPengeluaran = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!description || !amount) return;
-    
+    const cleanDesc = sanitizeText(description, { maxLength: 255 });
+    const cleanAmount = sanitizePositiveInt(amount, { min: 1 });
+    if (!cleanDesc || cleanAmount === null) {
+      return alert('Keterangan dan nominal pengeluaran (> 0) wajib diisi dengan benar.');
+    }
+
     setIsSubmitting(true);
     try {
       const res = await fetch('/api/expenses', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          description,
-          amount: parseInt(amount),
+          description: cleanDesc,
+          amount: cleanAmount,
         }),
       });
       const json = await res.json();
@@ -198,6 +203,7 @@ export default function ExpensesPage() {
                 </label>
                 <input
                   required
+                  maxLength={255}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:ring-2 focus:ring-rose-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition-colors"
@@ -211,6 +217,7 @@ export default function ExpensesPage() {
                 </label>
                 <input
                   required
+                  min={1}
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-bold focus:ring-2 focus:ring-rose-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition-colors"

@@ -1,13 +1,16 @@
 import { NextResponse } from 'next/server';
 import pool from '@/lib/db';
-import { formatMySQLDateTime } from '@/lib/utils';
+import { formatMySQLDateTime, parseDate } from '@/lib/utils';
+import { sanitizeEnum, sanitizeId, sanitizePhone, sanitizePositiveInt, sanitizeText } from '@/lib/sanitize';
 import { RowDataPacket, ResultSetHeader } from 'mysql2';
+
+const RENTAL_STATUSES = ['active', 'completed', 'cancelled'] as const;
 
 // GET /api/rentals?status=active
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const status = searchParams.get('status');
+    const rawStatus = searchParams.get('status');
 
     let query = `
       SELECT r.*, u.name AS unit_name, u.type AS unit_type, u.hourly_rate
@@ -16,8 +19,12 @@ export async function GET(request: Request) {
     `;
     const params: any[] = [];
 
-    if (status) {
-      query += ' WHERE r.status = ?';
+    if (rawStatus !== null && rawStatus !== '') {
+      const status = sanitizeEnum(rawStatus, RENTAL_STATUSES);
+      if (!status) {
+        return NextResponse.json({ success: false, error: 'Status rental tidak valid' }, { status: 400 });
+      }
+      query += status === 'active' ? ' WHERE r.status = ? AND r.unit_id IS NOT NULL' : ' WHERE r.status = ?';
       params.push(status);
     }
 
@@ -35,31 +42,52 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { unit_id, customer_name, customer_phone, start_time, end_time, total_price } = body;
+    const unitId = sanitizeId(body?.unit_id);
+    const customerName = sanitizeText(body?.customer_name, { maxLength: 100, fallback: 'Penyewa' });
+    const customerPhone = sanitizePhone(body?.customer_phone);
+    const totalPrice = sanitizePositiveInt(body?.total_price, { min: 0 });
 
-    if (!unit_id || !start_time || !end_time) {
-      return NextResponse.json({ success: false, error: 'Data sewa tidak lengkap' }, { status: 400 });
+    if (!unitId || !body?.start_time || !body?.end_time) {
+      return NextResponse.json({ success: false, error: 'Data sewa tidak lengkap atau ID unit tidak valid' }, { status: 400 });
     }
 
-    const formattedStart = formatMySQLDateTime(start_time);
-    const formattedEnd = formatMySQLDateTime(end_time);
+    const startDate = parseDate(String(body.start_time));
+    const endDate = parseDate(String(body.end_time));
+    if (isNaN(startDate.getTime()) || isNaN(endDate.getTime()) || endDate.getTime() <= startDate.getTime()) {
+      return NextResponse.json({ success: false, error: 'Rentang waktu sewa tidak valid' }, { status: 400 });
+    }
+
+    if (totalPrice === null) {
+      return NextResponse.json({ success: false, error: 'Total tarif sewa tidak valid' }, { status: 400 });
+    }
+
+    const [unitRows] = await pool.query<RowDataPacket[]>('SELECT id, status FROM units WHERE id = ?', [unitId]);
+    if (unitRows.length === 0) {
+      return NextResponse.json({ success: false, error: 'Unit tidak ditemukan' }, { status: 404 });
+    }
+    if (unitRows[0].status !== 'available') {
+      return NextResponse.json({ success: false, error: 'Unit sedang tidak tersedia untuk disewa' }, { status: 400 });
+    }
+
+    const formattedStart = formatMySQLDateTime(startDate);
+    const formattedEnd = formatMySQLDateTime(endDate);
 
     // Insert rental
     const [result] = await pool.query<ResultSetHeader>(
       `INSERT INTO rentals (unit_id, customer_name, customer_phone, start_time, end_time, total_price, status)
        VALUES (?, ?, ?, ?, ?, ?, 'active')`,
       [
-        unit_id,
-        customer_name || 'Penyewa',
-        customer_phone || null,
+        unitId,
+        customerName,
+        customerPhone,
         formattedStart,
         formattedEnd,
-        Number(total_price) || 0
+        totalPrice,
       ]
     );
 
     // Update status unit menjadi 'in_use'
-    await pool.query('UPDATE units SET status = "in_use" WHERE id = ?', [unit_id]);
+    await pool.query('UPDATE units SET status = "in_use" WHERE id = ?', [unitId]);
 
     return NextResponse.json({ success: true, id: result.insertId });
   } catch (error: any) {
@@ -72,11 +100,13 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
   try {
     const body = await request.json();
-    const { action, rentalId, unitId, end_time, total_price } = body;
+    const action = sanitizeEnum(body?.action, ['complete', 'extend'] as const);
 
     if (action === 'complete') {
+      const rentalId = sanitizeId(body?.rentalId);
+      const unitId = sanitizeId(body?.unitId);
       if (!rentalId || !unitId) {
-        return NextResponse.json({ success: false, error: 'rentalId dan unitId diperlukan' }, { status: 400 });
+        return NextResponse.json({ success: false, error: 'rentalId dan unitId tidak valid' }, { status: 400 });
       }
       await pool.query('UPDATE rentals SET status = "completed" WHERE id = ?', [rentalId]);
       await pool.query('UPDATE units SET status = "available" WHERE id = ?', [unitId]);
@@ -84,14 +114,20 @@ export async function PUT(request: Request) {
     }
 
     if (action === 'extend') {
-      if (!rentalId || !end_time) {
-        return NextResponse.json({ success: false, error: 'rentalId dan end_time diperlukan' }, { status: 400 });
+      const rentalId = sanitizeId(body?.rentalId);
+      const totalPrice = sanitizePositiveInt(body?.total_price, { min: 0 });
+      if (!rentalId || !body?.end_time || totalPrice === null) {
+        return NextResponse.json({ success: false, error: 'Data perpanjangan sewa tidak valid' }, { status: 400 });
       }
-      const formattedEnd = formatMySQLDateTime(end_time);
+      const endDate = parseDate(String(body.end_time));
+      if (isNaN(endDate.getTime())) {
+        return NextResponse.json({ success: false, error: 'Format waktu selesai tidak valid' }, { status: 400 });
+      }
+      const formattedEnd = formatMySQLDateTime(endDate);
       await pool.query('UPDATE rentals SET end_time = ?, total_price = ? WHERE id = ?', [
         formattedEnd,
-        Number(total_price) || 0,
-        rentalId
+        totalPrice,
+        rentalId,
       ]);
       return NextResponse.json({ success: true, message: 'Waktu rental diperpanjang' });
     }

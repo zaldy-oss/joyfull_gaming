@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import { sanitizeEnum, sanitizeId, sanitizePositiveInt, sanitizeText } from '@/lib/sanitize';
 import { RowDataPacket, ResultSetHeader } from 'mysql2';
+
+const UNIT_TYPES = ['PS3', 'PS4', 'PS5'] as const;
+const UNIT_STATUSES = ['available', 'in_use', 'maintenance'] as const;
 
 // GET /api/units - Ambil semua unit
 export async function GET() {
@@ -17,15 +21,21 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { name, type = 'PS4', hourly_rate = 0, status = 'available' } = body;
+    const name = sanitizeText(body?.name, { maxLength: 100 });
+    const type = sanitizeEnum(body?.type, UNIT_TYPES, 'PS4');
+    const hourlyRate = sanitizePositiveInt(body?.hourly_rate ?? 0, { min: 0 });
+    const status = sanitizeEnum(body?.status, UNIT_STATUSES, 'available');
 
     if (!name) {
       return NextResponse.json({ success: false, error: 'Nama unit wajib diisi' }, { status: 400 });
     }
+    if (hourlyRate === null) {
+      return NextResponse.json({ success: false, error: 'Tarif per jam tidak valid' }, { status: 400 });
+    }
 
     const [result] = await pool.query<ResultSetHeader>(
       'INSERT INTO units (name, type, hourly_rate, status) VALUES (?, ?, ?, ?)',
-      [name, type, Number(hourly_rate) || 0, status]
+      [name, type, hourlyRate, status]
     );
 
     return NextResponse.json({ success: true, id: result.insertId });
@@ -39,15 +49,22 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
   try {
     const body = await request.json();
-    const { id, name, type, hourly_rate, status } = body;
+    const id = sanitizeId(body?.id);
+    const name = sanitizeText(body?.name, { maxLength: 100 });
+    const type = sanitizeEnum(body?.type, UNIT_TYPES);
+    const hourlyRate = sanitizePositiveInt(body?.hourly_rate ?? 0, { min: 0 });
+    const status = sanitizeEnum(body?.status, UNIT_STATUSES);
 
     if (!id) {
-      return NextResponse.json({ success: false, error: 'ID unit wajib disertakan' }, { status: 400 });
+      return NextResponse.json({ success: false, error: 'ID unit tidak valid' }, { status: 400 });
+    }
+    if (!name || !type || hourlyRate === null || !status) {
+      return NextResponse.json({ success: false, error: 'Data unit tidak valid atau tidak lengkap' }, { status: 400 });
     }
 
     await pool.query(
       'UPDATE units SET name = ?, type = ?, hourly_rate = ?, status = ? WHERE id = ?',
-      [name, type, Number(hourly_rate) || 0, status, id]
+      [name, type, hourlyRate, status, id]
     );
 
     return NextResponse.json({ success: true });
@@ -61,17 +78,41 @@ export async function PUT(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const id = searchParams.get('id');
+    const id = sanitizeId(searchParams.get('id'));
 
     if (!id) {
-      return NextResponse.json({ success: false, error: 'ID unit wajib disertakan' }, { status: 400 });
+      return NextResponse.json({ success: false, error: 'ID unit tidak valid' }, { status: 400 });
     }
 
+    const [rows] = await pool.query<RowDataPacket[]>(
+      'SELECT id, name, status FROM units WHERE id = ?',
+      [id]
+    );
+
+    if (rows.length === 0) {
+      return NextResponse.json({ success: false, error: 'Unit tidak ditemukan' }, { status: 404 });
+    }
+
+    if (rows[0].status === 'in_use') {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Unit "${rows[0].name}" sedang digunakan untuk sewa aktif. Selesaikan sewa terlebih dahulu sebelum menghapus.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    // Lepaskan relasi riwayat sewa agar laporan keuangan tetap utuh saat unit dihapus
+    await pool.query('UPDATE rentals SET unit_id = NULL WHERE unit_id = ?', [id]);
     await pool.query('DELETE FROM units WHERE id = ?', [id]);
 
     return NextResponse.json({ success: true });
   } catch (error: any) {
     console.error('Error deleting unit:', error);
-    return NextResponse.json({ success: false, error: 'Gagal menghapus unit. Pastikan tidak ada transaksi terkait.' }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: 'Gagal menghapus unit: ' + (error.message || 'Kesalahan database') },
+      { status: 500 }
+    );
   }
 }

@@ -81,6 +81,7 @@ export interface ProductSaleItem {
   sale_id: number;
   product_id: number;
   product_name: string;
+  product_category?: ProductCategory | string | null;
   quantity: number;
   price: number;
   subtotal: number;
@@ -89,6 +90,8 @@ export interface ProductSaleItem {
 // ==========================================
 // Laporan Keuangan & Raport
 // ==========================================
+export type RaportTab = 'rental' | 'fnb';
+
 export interface Transaction {
   id: string;
   type: 'income' | 'expense';
@@ -98,7 +101,27 @@ export interface Transaction {
   date: Date;
 }
 
-export type FilterPeriod = 'hari_ini' | 'minggu_ini' | 'bulan_ini' | 'tahun_ini' | 'semua';
+export interface FnbSaleTransaction {
+  id: number;
+  invoice_no: string;
+  customer_name: string;
+  total_price: number;
+  payment_method: string;
+  amount_paid: number;
+  change_due: number;
+  date: Date;
+  items: ProductSaleItem[];
+}
+
+export type FilterPeriod =
+  | 'hari_ini'
+  | 'minggu_ini'
+  | 'bulan_ini'
+  | 'tahun_ini'
+  | 'per_tanggal'
+  | 'per_bulan'
+  | 'rentang'
+  | 'semua';
 
 export interface ApiResponse<T = any> {
   success: boolean;

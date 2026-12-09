@@ -1,27 +1,37 @@
 import { NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import {
+  escapeLikePattern,
+  sanitizeEnum,
+  sanitizeId,
+  sanitizeImageUrl,
+  sanitizePositiveInt,
+  sanitizeText,
+} from '@/lib/sanitize';
 import { RowDataPacket, ResultSetHeader } from 'mysql2';
 import path from 'path';
 import fs from 'fs/promises';
+
+const PRODUCT_CATEGORIES = ['snack', 'drink'] as const;
 
 // GET /api/products?category=snack|drink&search=...
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const category = searchParams.get('category');
-    const search = searchParams.get('search');
+    const category = sanitizeEnum(searchParams.get('category'), PRODUCT_CATEGORIES);
+    const search = sanitizeText(searchParams.get('search'), { maxLength: 100 });
 
     let query = 'SELECT * FROM products WHERE 1=1';
     const params: (string | number)[] = [];
 
-    if (category && (category === 'snack' || category === 'drink')) {
+    if (category) {
       query += ' AND category = ?';
       params.push(category);
     }
 
-    if (search && search.trim() !== '') {
+    if (search) {
       query += ' AND name LIKE ?';
-      params.push(`%${search.trim()}%`);
+      params.push(`%${escapeLikePattern(search)}%`);
     }
 
     query += ' ORDER BY category ASC, name ASC';
@@ -38,15 +48,22 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { name, category = 'snack', price = 0, stock = 0, image_url = null } = body;
+    const name = sanitizeText(body?.name, { maxLength: 100 });
+    const category = sanitizeEnum(body?.category, PRODUCT_CATEGORIES, 'snack');
+    const price = sanitizePositiveInt(body?.price ?? 0, { min: 0 });
+    const stock = sanitizePositiveInt(body?.stock ?? 0, { min: 0 });
+    const imageUrl = sanitizeImageUrl(body?.image_url);
 
-    if (!name || name.trim() === '') {
+    if (!name) {
       return NextResponse.json({ success: false, error: 'Nama produk wajib diisi' }, { status: 400 });
+    }
+    if (price === null || stock === null) {
+      return NextResponse.json({ success: false, error: 'Harga atau stok produk tidak valid' }, { status: 400 });
     }
 
     const [result] = await pool.query<ResultSetHeader>(
       'INSERT INTO products (name, category, price, stock, image_url) VALUES (?, ?, ?, ?, ?)',
-      [name.trim(), category, Number(price) || 0, Number(stock) || 0, image_url || null]
+      [name, category, price, stock, imageUrl]
     );
 
     return NextResponse.json({ success: true, id: result.insertId });
@@ -60,15 +77,23 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
   try {
     const body = await request.json();
-    const { id, name, category, price, stock, image_url } = body;
+    const id = sanitizeId(body?.id);
+    const name = sanitizeText(body?.name, { maxLength: 100 });
+    const category = sanitizeEnum(body?.category, PRODUCT_CATEGORIES);
+    const price = sanitizePositiveInt(body?.price ?? 0, { min: 0 });
+    const stock = sanitizePositiveInt(body?.stock ?? 0, { min: 0 });
+    const imageUrl = sanitizeImageUrl(body?.image_url);
 
     if (!id) {
-      return NextResponse.json({ success: false, error: 'ID produk wajib disertakan' }, { status: 400 });
+      return NextResponse.json({ success: false, error: 'ID produk tidak valid' }, { status: 400 });
+    }
+    if (!name || !category || price === null || stock === null) {
+      return NextResponse.json({ success: false, error: 'Data produk tidak valid atau tidak lengkap' }, { status: 400 });
     }
 
     await pool.query(
       'UPDATE products SET name = ?, category = ?, price = ?, stock = ?, image_url = ? WHERE id = ?',
-      [name.trim(), category, Number(price) || 0, Number(stock) || 0, image_url || null, id]
+      [name, category, price, stock, imageUrl, id]
     );
 
     return NextResponse.json({ success: true });
@@ -82,20 +107,22 @@ export async function PUT(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const id = searchParams.get('id');
+    const id = sanitizeId(searchParams.get('id'));
 
     if (!id) {
-      return NextResponse.json({ success: false, error: 'ID produk wajib disertakan' }, { status: 400 });
+      return NextResponse.json({ success: false, error: 'ID produk tidak valid' }, { status: 400 });
     }
 
-    // Ambil data produk untuk cek file foto lama
+    // Ambil data produk untuk cek file foto lama secara aman
     const [rows] = await pool.query<RowDataPacket[]>('SELECT image_url FROM products WHERE id = ?', [id]);
     if (rows.length > 0 && rows[0].image_url) {
-      const imgPath = rows[0].image_url;
-      // Jika tersimpan lokal di /uploads/products/
-      if (imgPath.startsWith('/uploads/products/')) {
-        const fullDiskPath = path.join(process.cwd(), 'public', imgPath);
-        fs.unlink(fullDiskPath).catch(() => {}); // Abaikan jika file sudah tidak ada
+      const safeImgPath = sanitizeImageUrl(rows[0].image_url);
+      if (safeImgPath && safeImgPath.startsWith('/uploads/products/')) {
+        const uploadsRoot = path.resolve(process.cwd(), 'public', 'uploads', 'products');
+        const fullDiskPath = path.resolve(process.cwd(), 'public', safeImgPath.replace(/^\/+/, ''));
+        if (fullDiskPath.startsWith(uploadsRoot + path.sep)) {
+          fs.unlink(fullDiskPath).catch(() => {});
+        }
       }
     }
 

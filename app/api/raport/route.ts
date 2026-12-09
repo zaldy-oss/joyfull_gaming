@@ -2,11 +2,11 @@ import { NextResponse } from 'next/server';
 import pool from '@/lib/db';
 import { RowDataPacket } from 'mysql2';
 
-// GET /api/raport - Ambil data laporan keuangan (sewa PS, penjualan produk POS, & pengeluaran)
+// GET /api/raport - Ambil data laporan keuangan (sewa PS, penjualan produk POS + rincian item, & pengeluaran)
 export async function GET() {
   try {
     const [rentals] = await pool.query<RowDataPacket[]>(`
-      SELECT r.*, u.name AS unit_name
+      SELECT r.*, u.name AS unit_name, u.type AS unit_type
       FROM rentals r
       LEFT JOIN units u ON r.unit_id = u.id
       WHERE r.status = 'completed'
@@ -20,6 +20,27 @@ export async function GET() {
       ORDER BY s.created_at DESC
     `);
 
+    const [saleItems] = await pool.query<RowDataPacket[]>(`
+      SELECT psi.*, p.category AS product_category
+      FROM product_sale_items psi
+      LEFT JOIN products p ON psi.product_id = p.id
+      ORDER BY psi.id ASC
+    `);
+
+    const itemsBySaleId = new Map<number, RowDataPacket[]>();
+    saleItems.forEach((item) => {
+      const saleId = Number(item.sale_id);
+      if (!itemsBySaleId.has(saleId)) {
+        itemsBySaleId.set(saleId, []);
+      }
+      itemsBySaleId.get(saleId)!.push(item);
+    });
+
+    const productSalesWithItems = productSales.map((sale) => ({
+      ...sale,
+      items: itemsBySaleId.get(Number(sale.id)) || [],
+    }));
+
     const [expenses] = await pool.query<RowDataPacket[]>(`
       SELECT * FROM expenses
       ORDER BY created_at DESC
@@ -28,7 +49,7 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       rentals,
-      productSales,
+      productSales: productSalesWithItems,
       expenses,
     });
   } catch (error: any) {
